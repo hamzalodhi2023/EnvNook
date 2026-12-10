@@ -8,7 +8,7 @@ import {
   requireCredentials,
   saveCredentials,
 } from './credentials';
-import { fetchUserInfo, loginWithBrowser, revoke } from './oauth';
+import { fetchUserInfo, loginWithBrowser, revoke, tokenExpiresAt } from './oauth';
 import {
   backupFile,
   detectEnvFile,
@@ -77,8 +77,10 @@ export async function loginCommand(): Promise<void> {
 
   saveCredentials({
     access_token: tokens.access_token,
-    refresh_token: tokens.refresh_token,
-    expires_at: Date.now() + tokens.expires_in * 1000,
+    // Empty when the provider does not issue refresh tokens. The CLI then asks
+    // for a new sign-in when the access token expires.
+    refresh_token: tokens.refresh_token ?? '',
+    expires_at: tokenExpiresAt(tokens),
     issuer,
     client_id: clientId,
     token_endpoint: metadata.token_endpoint,
@@ -92,6 +94,12 @@ export async function loginCommand(): Promise<void> {
   success('Signed in.');
   row('Account', user.email || user.sub);
   row('Credentials', credentialLocation());
+
+  if (!tokens.refresh_token) {
+    warn(
+      `This session ends ${new Date(tokenExpiresAt(tokens)).toLocaleString()}. You will need to run envnook login again after that.`,
+    );
+  }
 
   try {
     const client = apiClient();

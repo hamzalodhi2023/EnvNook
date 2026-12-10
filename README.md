@@ -128,7 +128,10 @@ export ENVNOOK_API_URL=https://<ref>.supabase.co/functions/v1/cli-api
 
 Create the OAuth application in Clerk: Dashboard → OAuth applications → Create,
 redirect URI `http://127.0.0.1:53682/callback`, public client, require PKCE,
-scopes `openid profile email offline_access`.
+scopes `openid profile email`. Do not add `offline_access`; Clerk can reject the
+request with `invalid_scope`. The CLI works with or without a refresh token. If
+the provider sends none, the CLI asks you to sign in again when the access token
+expires.
 
 The CLI callback listens on `127.0.0.1:53682` by default. That exact URI must be
 registered in Clerk. To use another port, set `ENVNOOK_OAUTH_PORT` and register

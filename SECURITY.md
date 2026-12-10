@@ -288,7 +288,11 @@ exchange. An occupied port is an error; the CLI does not move to a random port.
 - The CLI is a public OAuth client. It holds a client id, never a client secret.
 - `state` is checked before the code is exchanged. The code expires after about
   10 minutes and is single use.
-- Access tokens last one day. Refresh tokens rotate on every refresh.
+- The CLI asks for the scopes `openid profile email`. It does not ask for
+  `offline_access`, because Clerk can reject that scope for a CLI client.
+- A refresh token is optional. When the provider sends one, the CLI refreshes
+  the access token in the background. When it sends none, the CLI deletes the
+  expired credentials and asks for a new sign-in.
 - Tokens are stored in the OS keychain (macOS Keychain, Secret Service). If the
   keychain is unavailable, the CLI writes `~/.config/envnook/credentials.json`
   with mode `0600` and says so.

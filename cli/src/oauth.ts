@@ -20,6 +20,14 @@ import { platform } from 'node:process';
 import { CliError, color, info } from './ui';
 import type { StoredCredentials } from './credentials';
 
+/**
+ * Requested scopes. No `offline_access`: Clerk may reject it for a CLI client,
+ * and the CLI must work without a refresh token.
+ */
+export const OAUTH_SCOPES = 'openid profile email';
+
+const FALLBACK_LIFETIME_SECONDS = 3600;
+
 export const CALLBACK_HOST = '127.0.0.1';
 export const CALLBACK_PATH = '/callback';
 export const DEFAULT_CALLBACK_PORT = 53682;
@@ -35,10 +43,34 @@ interface AuthServerMetadata {
 
 export interface TokenResponse {
   access_token: string;
-  refresh_token: string;
-  expires_in: number;
+  /** Absent when the server does not issue refresh tokens. */
+  refresh_token?: string;
+  /** Absent when the server does not send an expiry. The JWT `exp` is used then. */
+  expires_in?: number;
   token_type: string;
   scope?: string;
+}
+
+function jwtExpiryMs(token: string): number | null {
+  const payload = token.split('.')[1];
+  if (!payload) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { exp?: unknown };
+    return typeof parsed.exp === 'number' ? parsed.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * When the access token stops working, as epoch ms.
+ * Uses `expires_in`, then the JWT `exp` claim, then one hour.
+ */
+export function tokenExpiresAt(tokens: TokenResponse, now = Date.now()): number {
+  if (typeof tokens.expires_in === 'number' && Number.isFinite(tokens.expires_in) && tokens.expires_in > 0) {
+    return now + tokens.expires_in * 1000;
+  }
+  return jwtExpiryMs(tokens.access_token) ?? now + FALLBACK_LIFETIME_SECONDS * 1000;
 }
 
 function base64url(input: Buffer): string {
@@ -96,7 +128,7 @@ export function buildAuthorizeUrl(params: {
   authorize.searchParams.set('response_type', 'code');
   authorize.searchParams.set('client_id', params.clientId);
   authorize.searchParams.set('redirect_uri', params.redirectUri);
-  authorize.searchParams.set('scope', 'openid profile email offline_access');
+  authorize.searchParams.set('scope', OAUTH_SCOPES);
   authorize.searchParams.set('code_challenge', params.codeChallenge);
   authorize.searchParams.set('code_challenge_method', 'S256');
   authorize.searchParams.set('state', params.state);
@@ -353,9 +385,9 @@ export async function revoke(credentials: StoredCredentials): Promise<boolean> {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
-          token: credentials.refresh_token,
+          token: credentials.refresh_token || credentials.access_token,
           client_id: credentials.client_id,
-          token_type_hint: 'refresh_token',
+          token_type_hint: credentials.refresh_token ? 'refresh_token' : 'access_token',
         }),
       });
       if (response.ok) return true;

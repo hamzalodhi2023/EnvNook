@@ -1,6 +1,6 @@
 import type { StoredCredentials } from './credentials';
-import { saveCredentials } from './credentials';
-import { refreshTokens } from './oauth';
+import { clearCredentials, saveCredentials } from './credentials';
+import { refreshTokens, tokenExpiresAt } from './oauth';
 import { CliError } from './ui';
 import type { PullResponse, PushResponse } from '../../shared/types';
 
@@ -24,20 +24,33 @@ export class ApiClient {
     const expiresSoon = this.credentials.expires_at - Date.now() < 60_000;
     if (!expiresSoon) return this.credentials.access_token;
 
-    const tokens = await refreshTokens(
-      this.credentials.token_endpoint,
-      this.credentials.client_id,
-      this.credentials.refresh_token,
-    );
+    // No refresh token from the provider: the only safe path is a new sign-in.
+    if (!this.credentials.refresh_token) {
+      clearCredentials();
+      throw new CliError('Your session expired.', 3, 'Run: envnook login');
+    }
 
-    this.credentials = {
-      ...this.credentials,
-      access_token: tokens.access_token,
-      refresh_token: tokens.refresh_token,
-      expires_at: Date.now() + tokens.expires_in * 1000,
-    };
-    saveCredentials(this.credentials);
-    return this.credentials.access_token;
+    try {
+      const tokens = await refreshTokens(
+        this.credentials.token_endpoint,
+        this.credentials.client_id,
+        this.credentials.refresh_token,
+      );
+
+      this.credentials = {
+        ...this.credentials,
+        access_token: tokens.access_token,
+        refresh_token: tokens.refresh_token,
+        expires_at: tokenExpiresAt(tokens),
+      };
+      saveCredentials(this.credentials);
+      return this.credentials.access_token;
+    } catch (error) {
+      // A failed refresh means the stored session is dead. Remove it.
+      clearCredentials();
+      if (error instanceof CliError) throw error;
+      throw new CliError('Your session expired.', 3, 'Run: envnook login');
+    }
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
