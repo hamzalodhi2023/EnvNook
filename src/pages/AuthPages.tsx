@@ -1,14 +1,17 @@
-import { HandleSSOCallback, useAuth, useSignIn, useSignUp } from '@clerk/react';
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { HandleSSOCallback, useAuth, useClerk, useSignIn, useSignUp } from '@clerk/react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { FiArrowLeft, FiCheck, FiEye, FiEyeOff } from 'react-icons/fi';
 import { FcGoogle } from 'react-icons/fc';
 import { FaGithub } from 'react-icons/fa6';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { resolveAuthDestination, shouldRedirectToApp } from '../lib/authRedirect';
 import {
+  createSingleFlight,
   isAlreadySignedInError,
-  resolveAuthDestination,
-  shouldRedirectToApp,
-} from '../lib/authRedirect';
+  pickExistingSessionId,
+  shouldStartAuthRequest,
+  type ExistingSessionSource,
+} from '../lib/authFlow';
 import { Brand } from '../components/Brand';
 import { Alert, Button, Field, Input } from '../components/ui';
 import { useTheme } from '../lib/theme';
@@ -39,6 +42,12 @@ function clerkCode(error: unknown): string | null {
   return firstClerkError(error)?.code ?? null;
 }
 
+/**
+ * Shown only when Clerk reports an active session but this client cannot find
+ * its id. Never used as a success state.
+ */
+const SESSION_RECOVERY = 'This browser already has an active session. Open the app to continue.';
+
 /** Shared post-auth navigation: clerk `decorateUrl` first, router after. */
 function useAfterAuth() {
   const navigate = useNavigate();
@@ -52,6 +61,34 @@ function useAfterAuth() {
       navigate(next.url, { replace: true });
     },
     [navigate],
+  );
+}
+
+/**
+ * A `session_exists` error means a session is already on this client. Activate
+ * that session, then route to the app. Returns false when no session is known,
+ * so the page can show the real error instead of faking success.
+ */
+function useActivateExistingSession() {
+  const clerk = useClerk();
+  const navigate = useNavigate();
+  return useCallback(
+    async (sources: ExistingSessionSource[]) => {
+      const sessionId = pickExistingSessionId(sources, [
+        clerk.client?.lastActiveSessionId,
+        clerk.client?.sessions?.find((session) => session.status === 'active')?.id,
+        clerk.session?.id,
+      ]);
+      if (!sessionId) return false;
+      try {
+        await clerk.setActive({ session: sessionId });
+      } catch {
+        return false;
+      }
+      navigate('/app', { replace: true });
+      return true;
+    },
+    [clerk, navigate],
   );
 }
 
@@ -228,8 +265,11 @@ export function SignInPage() {
   const { isLoaded, isSignedIn } = useAuth();
   const { signIn, fetchStatus } = useSignIn();
   const { signUp } = useSignUp();
+  const clerk = useClerk();
   const navigate = useNavigate();
   const afterAuth = useAfterAuth();
+  const activateExistingSession = useActivateExistingSession();
+  const flight = useRef(createSingleFlight());
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -241,34 +281,63 @@ export function SignInPage() {
 
   const startOAuth = async (strategy: OAuthStrategy) => {
     if (!signIn) return;
+    const hasSession = Boolean(clerk.session);
+    if (
+      !shouldStartAuthRequest({
+        isLoaded,
+        isSignedIn: isSignedIn === true,
+        hasSession,
+        busy: flight.current.active,
+      })
+    ) {
+      if (isSignedIn === true || hasSession) navigate('/app', { replace: true });
+      return;
+    }
+
+    const guard = flight.current;
+    if (!guard.begin()) return;
     setError(null);
     setOauthBusy(strategy);
-    const params = {
-      strategy,
-      redirectCallbackUrl: '/sso-callback',
-      redirectUrl: '/app',
-    };
+    let keepBusy = false;
     try {
-      const attempt = await signIn.sso(params);
-      if (!attempt.error) return;
-
-      const code = clerkCode(attempt.error);
-      if (code === 'external_account_not_found' || code === 'identifier_not_found' || code === 'form_identifier_not_found') {
-        const created = await signUp?.sso(params);
-        if (created && !created.error) return;
-        setError(clerkMessage(created?.error ?? attempt.error));
-      } else {
-        setError(clerkMessage(attempt.error));
+      // Core 3 SSO: one attempt, then the browser leaves for the provider.
+      const attempt = await signIn.sso({
+        strategy,
+        redirectCallbackUrl: '/sso-callback',
+        redirectUrl: '/app',
+      });
+      if (!attempt.error) {
+        keepBusy = true;
+        return;
       }
+
+      if (isAlreadySignedInError(clerkCode(attempt.error))) {
+        keepBusy = await activateExistingSession([signIn, signUp]);
+        if (keepBusy) return;
+        setError(SESSION_RECOVERY);
+        return;
+      }
+      setError(clerkMessage(attempt.error));
     } catch (cause) {
+      if (isAlreadySignedInError(clerkCode(cause))) {
+        keepBusy = await activateExistingSession([signIn, signUp]);
+        if (keepBusy) return;
+        setError(SESSION_RECOVERY);
+        return;
+      }
       setError(clerkMessage(cause));
+    } finally {
+      if (!keepBusy) {
+        setOauthBusy(null);
+        guard.end();
+      }
     }
-    setOauthBusy(null);
   };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!signIn) return;
+    if (!flight.current.begin()) return;
     setError(null);
     setWorking(true);
     try {
@@ -276,7 +345,8 @@ export function SignInPage() {
 
       if (attempt.error) {
         if (isAlreadySignedInError(clerkCode(attempt.error))) {
-          navigate('/app', { replace: true });
+          if (await activateExistingSession([signIn, signUp])) return;
+          setError(SESSION_RECOVERY);
           return;
         }
         setError(clerkMessage(attempt.error));
@@ -299,12 +369,14 @@ export function SignInPage() {
       setError('That sign-in is not finished. Try again.');
     } catch (cause) {
       if (isAlreadySignedInError(clerkCode(cause))) {
-        navigate('/app', { replace: true });
+        if (await activateExistingSession([signIn, signUp])) return;
+        setError(SESSION_RECOVERY);
         return;
       }
       setError(clerkMessage(cause));
     } finally {
       setWorking(false);
+      flight.current.end();
     }
   };
 
@@ -375,8 +447,11 @@ export function SignUpPage() {
   const { isLoaded, isSignedIn } = useAuth();
   const { signUp, fetchStatus } = useSignUp();
   const { signIn } = useSignIn();
+  const clerk = useClerk();
   const navigate = useNavigate();
   const afterAuth = useAfterAuth();
+  const activateExistingSession = useActivateExistingSession();
+  const flight = useRef(createSingleFlight());
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -390,45 +465,72 @@ export function SignUpPage() {
 
   const startOAuth = async (strategy: OAuthStrategy) => {
     if (!signUp) return;
+    const hasSession = Boolean(clerk.session);
+    if (
+      !shouldStartAuthRequest({
+        isLoaded,
+        isSignedIn: isSignedIn === true,
+        hasSession,
+        busy: flight.current.active,
+      })
+    ) {
+      if (isSignedIn === true || hasSession) navigate('/app', { replace: true });
+      return;
+    }
+
+    const guard = flight.current;
+    if (!guard.begin()) return;
     setError(null);
     setOauthBusy(strategy);
-    const params = {
-      strategy,
-      redirectCallbackUrl: '/sso-callback',
-      redirectUrl: '/app',
-    };
+    let keepBusy = false;
     try {
-      const attempt = await signUp.sso(params);
-      if (!attempt.error) return;
-
-      const code2 = clerkCode(attempt.error);
-      if (code2 === 'external_account_exists' || code2 === 'form_identifier_exists') {
-        const existing = await signIn?.sso(params);
-        if (existing && !existing.error) return;
-        setError(clerkMessage(existing?.error ?? attempt.error));
-      } else if (isAlreadySignedInError(code2)) {
-        navigate('/app', { replace: true });
+      // Core 3 SSO: HandleSSOCallback transfers an existing account to sign-in.
+      const attempt = await signUp.sso({
+        strategy,
+        redirectCallbackUrl: '/sso-callback',
+        redirectUrl: '/app',
+      });
+      if (!attempt.error) {
+        keepBusy = true;
         return;
-      } else {
-        setError(clerkMessage(attempt.error));
       }
+
+      if (isAlreadySignedInError(clerkCode(attempt.error))) {
+        keepBusy = await activateExistingSession([signIn, signUp]);
+        if (keepBusy) return;
+        setError(SESSION_RECOVERY);
+        return;
+      }
+      setError(clerkMessage(attempt.error));
     } catch (cause) {
+      if (isAlreadySignedInError(clerkCode(cause))) {
+        keepBusy = await activateExistingSession([signIn, signUp]);
+        if (keepBusy) return;
+        setError(SESSION_RECOVERY);
+        return;
+      }
       setError(clerkMessage(cause));
+    } finally {
+      if (!keepBusy) {
+        setOauthBusy(null);
+        guard.end();
+      }
     }
-    setWorking(false);
-    setOauthBusy(null);
   };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!signUp) return;
+    if (!flight.current.begin()) return;
     setError(null);
 
     if (password !== confirm) {
+      flight.current.end();
       setError('The passwords do not match.');
       return;
     }
     if (password.length < 8) {
+      flight.current.end();
       setError('Use at least 8 characters for your password.');
       return;
     }
@@ -438,7 +540,8 @@ export function SignUpPage() {
       const attempt = await signUp.password({ emailAddress: email.trim(), password });
       if (attempt.error) {
         if (isAlreadySignedInError(clerkCode(attempt.error))) {
-          navigate('/app', { replace: true });
+          if (await activateExistingSession([signIn, signUp])) return;
+          setError(SESSION_RECOVERY);
           return;
         }
         setError(clerkMessage(attempt.error));
@@ -463,6 +566,7 @@ export function SignUpPage() {
       setError(clerkMessage(cause));
     } finally {
       setWorking(false);
+      flight.current.end();
     }
   };
 
@@ -832,12 +936,18 @@ export function SsoCallbackPage() {
         Finishing sign-in…
       </div>
       <div className="w-full max-w-sm">
-        {/* Core 3: the callback only finalizes the session, then we route. */}
-        <HandleSSOCallback
-          navigateToApp={({ decorateUrl }) => afterAuth(decorateUrl)}
-          navigateToSignIn={() => navigate('/sign-in', { replace: true })}
-          navigateToSignUp={() => navigate('/sign-up', { replace: true })}
-        />
+        {/*
+         * Core 3: the callback only finalizes the session, then we route.
+         * Do not mount it when a session already exists: the component would
+         * start a callback run on top of an active session.
+         */}
+        {isLoaded && !isSignedIn ? (
+          <HandleSSOCallback
+            navigateToApp={({ decorateUrl }) => afterAuth(decorateUrl)}
+            navigateToSignIn={() => navigate('/sign-in', { replace: true })}
+            navigateToSignUp={() => navigate('/sign-up', { replace: true })}
+          />
+        ) : null}
       </div>
     </div>
   );

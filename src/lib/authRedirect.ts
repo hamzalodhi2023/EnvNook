@@ -25,9 +25,8 @@ export function resolveAuthDestination(
 }
 
 /**
- * Clerk returns `session_exists` / `already_signed_in` when a session is
- * already active. That is success for this screen, not an error.
+ * Clerk returns `session_exists` / `identifier_already_signed_in` when a
+ * session is already active. That is success for this screen, not an error.
+ * The codes live in `authFlow` so the pages and the tests share one list.
  */
-export function isAlreadySignedInError(code: string | null | undefined): boolean {
-  return code === 'session_exists' || code === 'already_signed_in';
-}
+export { isAlreadySignedInError } from './authFlow';
