@@ -1,37 +1,78 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react';
-import { FiAlertCircle, FiLoader, FiX } from 'react-icons/fi';
+import {
+  useEffect,
+  useId,
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type TextareaHTMLAttributes,
+  type SelectHTMLAttributes,
+} from 'react';
+import { FiAlertCircle, FiCheckCircle, FiInfo, FiLoader, FiX } from 'react-icons/fi';
+
+/* ------------------------------------------------------------------ card -- */
 
 export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
   return (
-    <div
-      className={`rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900/60 ${className}`}
-    >
+    <div className={`rounded-xl border border-line bg-surface shadow-sm shadow-black/[0.03] ${className}`}>
       {children}
     </div>
   );
 }
 
-type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
+/* ---------------------------------------------------------------- button -- */
 
-const variants: Record<Variant, string> = {
-  primary:
-    'bg-indigo-600 text-white hover:bg-indigo-500 disabled:bg-indigo-600/50 border border-transparent',
+type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
+type Size = 'sm' | 'md';
+
+const DISABLED =
+  'disabled:border-line disabled:bg-surface-muted disabled:text-ink-faint disabled:opacity-100 disabled:cursor-not-allowed';
+
+const VARIANTS: Record<Variant, string> = {
+  primary: 'bg-brand text-white hover:bg-brand-hover border border-transparent',
   secondary:
-    'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800',
-  ghost:
-    'border border-transparent text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
-  danger: 'border border-transparent bg-rose-600 text-white hover:bg-rose-500',
+    'border border-line bg-surface text-ink hover:border-line-strong hover:bg-surface-muted',
+  ghost: 'border border-transparent text-ink-muted hover:bg-surface-muted hover:text-ink',
+  danger: 'border border-transparent bg-danger text-white hover:opacity-90 dark:text-[#1b0b0b]',
+};
+
+const SIZES: Record<Size, string> = {
+  sm: 'h-8 gap-1.5 px-2.5 text-[13px]',
+  md: 'h-10 gap-2 px-3.5 text-sm',
 };
 
 export function Button({
   variant = 'primary',
+  size = 'md',
+  className = '',
+  loading = false,
+  children,
+  disabled,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: Size; loading?: boolean }) {
+  return (
+    <button
+      className={`inline-flex items-center justify-center rounded-lg font-medium transition-colors ${DISABLED} ${VARIANTS[variant]} ${SIZES[size]} ${className}`}
+      disabled={disabled || loading}
+      {...props}
+    >
+      {loading ? <FiLoader className="h-4 w-4 animate-spin" aria-hidden /> : null}
+      {children}
+    </button>
+  );
+}
+
+export function IconButton({
+  label,
   className = '',
   children,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
   return (
     <button
-      className={`inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-70 ${variants[variant]} ${className}`}
+      type="button"
+      aria-label={label}
+      title={label}
+      className={`inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-faint transition-colors hover:bg-surface-muted hover:text-ink disabled:opacity-50 ${className}`}
       {...props}
     >
       {children}
@@ -39,56 +80,142 @@ export function Button({
   );
 }
 
+/* ----------------------------------------------------------------- forms -- */
+
+export const fieldClass =
+  'w-full rounded-lg border border-line bg-surface px-3 text-sm text-ink placeholder:text-ink-faint transition-colors hover:border-line-strong focus:border-brand focus:outline-none focus:ring-2 focus:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-60';
+
 export function Input({ className = '', ...props }: InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <input
-      className={`w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 ${className}`}
-      {...props}
-    />
-  );
+  return <input className={`${fieldClass} h-10 ${className}`} {...props} />;
 }
 
 export function Textarea({ className = '', ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  return <textarea className={`${fieldClass} py-2 ${className}`} {...props} />;
+}
+
+export function Select({
+  className = '',
+  children,
+  ...props
+}: SelectHTMLAttributes<HTMLSelectElement> & { children: ReactNode }) {
   return (
-    <textarea
-      className={`w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 ${className}`}
-      {...props}
-    />
+    <select className={`${fieldClass} h-10 ${className}`} {...props}>
+      {children}
+    </select>
   );
 }
 
 export function Label({ children, htmlFor }: { children: ReactNode; htmlFor?: string }) {
   return (
-    <label htmlFor={htmlFor} className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300">
+    <label htmlFor={htmlFor} className="mb-1.5 block text-[13px] font-medium text-ink">
       {children}
     </label>
   );
 }
 
-export function Spinner({ label = 'Loading' }: { label?: string }) {
+export function Field({
+  label,
+  hint,
+  error,
+  children,
+  htmlFor,
+}: {
+  label: string;
+  hint?: string;
+  error?: string | null;
+  children: ReactNode;
+  htmlFor?: string;
+}) {
+  const id = useId();
   return (
-    <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400" role="status">
-      <FiLoader className="h-4 w-4 animate-spin" aria-hidden />
-      <span>{label}</span>
+    <div>
+      <Label htmlFor={htmlFor ?? id}>{label}</Label>
+      {children}
+      {error ? (
+        <p className="mt-1.5 text-xs text-danger">{error}</p>
+      ) : hint ? (
+        <p className="mt-1.5 text-xs text-ink-faint">{hint}</p>
+      ) : null}
+    </div>
+  );
+}
+
+/* --------------------------------------------------------------- feedback -- */
+
+type Tone = 'neutral' | 'success' | 'warning' | 'danger';
+
+const ALERT_TONE: Record<Tone, { wrap: string; icon: ReactNode }> = {
+  neutral: {
+    wrap: 'border-line bg-surface-muted text-ink-muted',
+    icon: <FiInfo className="h-4 w-4" aria-hidden />,
+  },
+  success: {
+    wrap: 'border-success/30 bg-success-soft text-success',
+    icon: <FiCheckCircle className="h-4 w-4" aria-hidden />,
+  },
+  warning: {
+    wrap: 'border-warning/30 bg-warning-soft text-warning',
+    icon: <FiAlertCircle className="h-4 w-4" aria-hidden />,
+  },
+  danger: {
+    wrap: 'border-danger/30 bg-danger-soft text-danger',
+    icon: <FiAlertCircle className="h-4 w-4" aria-hidden />,
+  },
+};
+
+export function Alert({ tone = 'neutral', children }: { tone?: Tone; children: ReactNode }) {
+  const style = ALERT_TONE[tone];
+  return (
+    <div role={tone === 'danger' ? 'alert' : 'status'} className={`flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm ${style.wrap}`}>
+      <span className="mt-0.5 shrink-0">{style.icon}</span>
+      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">{children}</div>
     </div>
   );
 }
 
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
-    <div className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
-      <FiAlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-      <div className="flex-1">
-        <p>{message}</p>
-        {onRetry ? (
-          <button type="button" onClick={onRetry} className="mt-2 font-medium underline">
-            Try again
-          </button>
-        ) : null}
-      </div>
+    <Alert tone="danger">
+      <p>{message}</p>
+      {onRetry ? (
+        <button type="button" onClick={onRetry} className="mt-2 font-medium underline underline-offset-2">
+          Try again
+        </button>
+      ) : null}
+    </Alert>
+  );
+}
+
+export function Spinner({ label = 'Loading' }: { label?: string }) {
+  return (
+    <div className="flex items-center gap-2 text-sm text-ink-muted" role="status">
+      <FiLoader className="h-4 w-4 animate-spin" aria-hidden />
+      <span>{label}</span>
     </div>
   );
 }
+
+export function Skeleton({ className = '' }: { className?: string }) {
+  return <div className={`animate-pulse rounded-lg bg-surface-muted ${className}`} aria-hidden />;
+}
+
+/* ----------------------------------------------------------------- badges -- */
+
+export function Badge({ children, tone = 'neutral' }: { children: ReactNode; tone?: Tone }) {
+  const tones: Record<Tone, string> = {
+    neutral: 'border-line bg-surface-muted text-ink-muted',
+    success: 'border-success/30 bg-success-soft text-success',
+    warning: 'border-warning/30 bg-warning-soft text-warning',
+    danger: 'border-danger/30 bg-danger-soft text-danger',
+  };
+  return (
+    <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium ${tones[tone]}`}>
+      {children}
+    </span>
+  );
+}
+
+/* ------------------------------------------------------------------ empty -- */
 
 export function EmptyState({
   icon,
@@ -102,14 +229,16 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 px-6 py-12 text-center dark:border-slate-700">
-      {icon ? <div className="mb-3 text-slate-400 dark:text-slate-500">{icon}</div> : null}
-      <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">{title}</h3>
-      <p className="mt-1 max-w-md text-sm text-slate-500 dark:text-slate-400">{description}</p>
+    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-surface/60 px-6 py-14 text-center">
+      {icon ? <div className="mb-3 text-ink-faint">{icon}</div> : null}
+      <h3 className="text-sm font-semibold text-ink">{title}</h3>
+      <p className="mt-1 max-w-sm text-sm text-ink-muted">{description}</p>
       {action ? <div className="mt-5">{action}</div> : null}
     </div>
   );
 }
+
+/* ------------------------------------------------------------------ page -- */
 
 export function PageHeader({
   title,
@@ -122,74 +251,84 @@ export function PageHeader({
 }) {
   return (
     <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">{title}</h1>
-        {description ? <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{description}</p> : null}
+      <div className="min-w-0">
+        <h1 className="text-[22px] font-semibold leading-tight tracking-tight text-ink">{title}</h1>
+        {description ? <p className="mt-1 text-sm text-ink-muted">{description}</p> : null}
       </div>
-      {actions ? <div className="flex shrink-0 gap-2">{actions}</div> : null}
+      {actions ? <div className="flex shrink-0 flex-wrap gap-2">{actions}</div> : null}
     </div>
   );
 }
 
+export function SectionTitle({ children, action }: { children: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="mb-3 flex items-center justify-between gap-3">
+      <h2 className="text-[13px] font-semibold uppercase tracking-wide text-ink-muted">{children}</h2>
+      {action}
+    </div>
+  );
+}
+
+/* ----------------------------------------------------------------- modal -- */
+
 export function Modal({
   open,
   title,
+  description,
   onClose,
   children,
   footer,
 }: {
   open: boolean;
   title: string;
+  description?: string;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
 }) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = previous;
+    };
+  }, [open, onClose]);
+
   if (!open) return null;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
       <button
         type="button"
         aria-label="Close dialog"
-        className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm"
+        tabIndex={-1}
+        className="absolute inset-0 bg-[#04070d]/60 backdrop-blur-[2px]"
         onClick={onClose}
       />
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="relative w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+        className="relative w-full max-w-md rounded-t-2xl border border-line bg-surface p-5 shadow-xl sm:rounded-2xl"
       >
         <div className="mb-4 flex items-start justify-between gap-4">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">{title}</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
-            aria-label="Close"
-          >
+          <div>
+            <h2 className="text-base font-semibold text-ink">{title}</h2>
+            {description ? <p className="mt-1 text-sm text-ink-muted">{description}</p> : null}
+          </div>
+          <IconButton label="Close" onClick={onClose} className="-mr-1 -mt-1">
             <FiX className="h-4 w-4" />
-          </button>
+          </IconButton>
         </div>
         {children}
-        {footer ? <div className="mt-5 flex justify-end gap-2">{footer}</div> : null}
+        {footer ? <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">{footer}</div> : null}
       </div>
     </div>
   );
-}
-
-export function Badge({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'neutral' | 'green' | 'amber' }) {
-  const tones = {
-    neutral: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
-    green: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300',
-    amber: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
-  };
-  return (
-    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${tones[tone]}`}>
-      {children}
-    </span>
-  );
-}
-
-export function Skeleton({ className = '' }: { className?: string }) {
-  return <div className={`animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800 ${className}`} />;
 }

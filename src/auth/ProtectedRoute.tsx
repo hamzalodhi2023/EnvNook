@@ -1,12 +1,12 @@
-import { useAuth } from '@clerk/clerk-react';
+import { useAuth } from '@clerk/react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 
 export function FullPageLoader({ label = 'Checking your session' }: { label?: string }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-slate-950">
+    <div className="flex min-h-screen items-center justify-center bg-canvas">
       <div className="flex flex-col items-center gap-3">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-slate-300 border-t-indigo-600 dark:border-slate-700 dark:border-t-indigo-400" />
-        <p className="text-sm text-slate-500 dark:text-slate-400">{label}</p>
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-line-strong border-t-brand" />
+        <p className="text-sm text-ink-muted">{label}</p>
       </div>
     </div>
   );

@@ -9,6 +9,55 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Nothing yet.
 
+## [0.2.1] — 2026-12-10
+
+### Fixed
+
+- CLI login used a random loopback port, so the `redirect_uri` could not match
+  the URI registered in Clerk. The callback now uses the fixed port 53682 on
+  `127.0.0.1`, or the port in `ENVNOOK_OAUTH_PORT`. The same
+  `http://127.0.0.1:<port>/callback` string goes to the authorization request
+  and the token exchange.
+- An occupied port now stops login with a clear message. The CLI never switches
+  to another port on its own.
+
+## [0.3.0] — 2026-12-10
+
+### Added
+
+- `@clerk/react` 6 (Clerk Core 3) replaces `@clerk/clerk-react` 5. The older
+  SDK is rejected by current Clerk instances, so sign-in and sign-up failed
+  before this change. Auth pages use the `/legacy` sign-in and sign-up hooks,
+  which keep the existing flows working under Core 3.
+- Sign-up form includes the `#clerk-captcha` mount point that Core 3 requires.
+- Central design tokens in `src/index.css`: canvas, surface, line, ink levels,
+  brand, success, warning, danger and focus ring, with separate light and dark
+  values.
+- Custom EnvNook sign-in, sign-up, email verification, forgot-password and SSO
+  callback pages built on the Clerk SDK (`useSignIn`, `useSignUp`,
+  `AuthenticateWithRedirectCallback`).
+- Custom account page: name, password change, active sessions, sign-out of other
+  sessions, connected providers, theme.
+- Custom user menu with initials avatar, account links and sign-out.
+- `Brand` component shared by the landing page, auth pages, shell and 404.
+
+### Changed
+
+- Replaced Clerk prebuilt UI (`SignIn`, `SignUp`, `UserButton`, `UserProfile`,
+  `openUserProfile`) with EnvNook interfaces. Authentication still runs on Clerk.
+- Replaced `appearance` style overrides with the project token system.
+- Every page and component uses semantic colour classes instead of raw slate,
+  indigo, rose, emerald and amber values.
+- Disabled buttons now use a legible muted style instead of 50% opacity.
+- Errors from a failed network request now show a plain message.
+- Project and environment tables get a card layout on small screens.
+- Modal closes on Escape, locks page scroll and stacks its actions on mobile.
+
+### Not removed
+
+- Clerk still shows its own screens for social provider consent and password
+  reset emails sent by its hosted mailer. See README.
+
 ## [0.2.0] — 2026-12-10
 
 ### Added

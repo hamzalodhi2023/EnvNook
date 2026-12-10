@@ -2,17 +2,91 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-@theme {
-  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Code', 'Roboto Mono', monospace;
+/* ---------------------------------------------------------------------------
+   Design tokens. Every component uses these names, never raw palette colours.
+   Light values live on :root, dark values on .dark. `@theme inline` keeps the
+   variables live so a theme switch repaints without a rebuild.
+--------------------------------------------------------------------------- */
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-faint: var(--ink-faint);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-ink: var(--brand-ink);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-ring: var(--ring);
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', 'Cascadia Code', 'Roboto Mono', Menlo, monospace;
 }
 
 :root {
   color-scheme: light;
+
+  --canvas: #f6f7f9;
+  --surface: #ffffff;
+  --surface-muted: #f1f3f7;
+  --line: #e3e7ee;
+  --line-strong: #cfd6e2;
+
+  --ink: #101828;
+  --ink-muted: #4e5a6e;
+  --ink-faint: #6b7688;
+
+  --brand: #4f46e5;
+  --brand-hover: #4338ca;
+  --brand-soft: #eef2ff;
+  --brand-ink: #4338ca;
+
+  --success: #047857;
+  --success-soft: #ecfdf5;
+  --warning: #a16207;
+  --warning-soft: #fffbeb;
+  --danger: #b42318;
+  --danger-soft: #fef3f2;
+
+  --ring: #6366f1;
 }
 
 .dark {
   color-scheme: dark;
+
+  --canvas: #080d16;
+  --surface: #0f1626;
+  --surface-muted: #151d2e;
+  --line: #1f2a3d;
+  --line-strong: #33415c;
+
+  --ink: #e9eef7;
+  --ink-muted: #a7b3c7;
+  --ink-faint: #8b97ac;
+
+  --brand: #4f46e5;
+  --brand-hover: #6366f1;
+  --brand-soft: #1a2142;
+  --brand-ink: #b4bdff;
+
+  --success: #34d399;
+  --success-soft: #072a22;
+  --warning: #fbbf24;
+  --warning-soft: #2a1f06;
+  --danger: #f87171;
+  --danger-soft: #2c1214;
+
+  --ring: #818cf8;
 }
 
 html,
@@ -23,15 +97,22 @@ body,
 
 body {
   font-family: var(--font-sans);
+  background-color: var(--canvas);
+  color: var(--ink);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 ::selection {
-  background: rgb(99 102 241 / 0.35);
+  background: color-mix(in srgb, var(--brand) 30%, transparent);
+}
+
+* {
+  scrollbar-color: var(--line-strong) transparent;
 }
 
 *:focus-visible {
-  outline: 2px solid rgb(129 140 248);
+  outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 

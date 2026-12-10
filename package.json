@@ -16,7 +16,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@clerk/clerk-react": "^5.58.1",
+    "@clerk/react": "^6.20.1",
     "@supabase/supabase-js": "^2.58.0",
     "hash-wasm": "^4.12.0",
     "react": "^19.1.1",

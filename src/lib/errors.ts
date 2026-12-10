@@ -1,9 +1,19 @@
+const NETWORK_HINT =
+  'Could not reach the database. Check your connection and the Supabase URL in .env.local.';
+
 export function messageFor(error: unknown): string {
+  if (error instanceof TypeError || (error instanceof Error && /failed to fetch/i.test(error.message))) {
+    return NETWORK_HINT;
+  }
+  if (typeof error === 'string') {
+    return /failed to fetch/i.test(error) ? NETWORK_HINT : error;
+  }
   if (error instanceof Error) return error.message;
-  if (typeof error === 'string') return error;
   if (error && typeof error === 'object' && 'message' in error) {
     const message = (error as { message?: unknown }).message;
-    if (typeof message === 'string') return message;
+    if (typeof message === 'string') {
+      return /failed to fetch/i.test(message) ? NETWORK_HINT : message;
+    }
   }
   return 'Something went wrong. Try again.';
 }

@@ -6,14 +6,23 @@
  *
  * The CLI is a public client: it has a client_id, no client secret.
  * Tokens are never printed and never passed through argv.
+ *
+ * The callback uses a fixed port so the redirect URI is known in advance and
+ * can be registered in the Clerk dashboard:
+ *   http://127.0.0.1:53682/callback
+ * Set ENVNOOK_OAUTH_PORT to run on a different port. Register that exact URI
+ * in Clerk before you use it.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { platform } from 'node:process';
-import type { AddressInfo } from 'node:net';
 import { CliError, color, info } from './ui';
 import type { StoredCredentials } from './credentials';
+
+export const CALLBACK_HOST = '127.0.0.1';
+export const CALLBACK_PATH = '/callback';
+export const DEFAULT_CALLBACK_PORT = 53682;
 
 interface AuthServerMetadata {
   issuer: string;
@@ -55,6 +64,157 @@ function openBrowser(url: string): void {
   }
 }
 
+/** The port the loopback callback listens on. Fixed by default, never random. */
+export function callbackPort(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.ENVNOOK_OAUTH_PORT;
+  if (raw === undefined || raw.trim() === '') return DEFAULT_CALLBACK_PORT;
+
+  const port = Number(raw.trim());
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new CliError(
+      `ENVNOOK_OAUTH_PORT must be a number between 1 and 65535 (got "${raw}").`,
+      2,
+      `Use ${DEFAULT_CALLBACK_PORT}, or set the port you registered in Clerk.`,
+    );
+  }
+  return port;
+}
+
+/** The one redirect URI used for both the authorization request and the token exchange. */
+export function callbackRedirectUri(port: number): string {
+  return `http://${CALLBACK_HOST}:${port}${CALLBACK_PATH}`;
+}
+
+export function buildAuthorizeUrl(params: {
+  authorizationEndpoint: string;
+  clientId: string;
+  redirectUri: string;
+  codeChallenge: string;
+  state: string;
+}): string {
+  const authorize = new URL(params.authorizationEndpoint);
+  authorize.searchParams.set('response_type', 'code');
+  authorize.searchParams.set('client_id', params.clientId);
+  authorize.searchParams.set('redirect_uri', params.redirectUri);
+  authorize.searchParams.set('scope', 'openid profile email offline_access');
+  authorize.searchParams.set('code_challenge', params.codeChallenge);
+  authorize.searchParams.set('code_challenge_method', 'S256');
+  authorize.searchParams.set('state', params.state);
+  return authorize.toString();
+}
+
+export function buildTokenRequest(params: {
+  clientId: string;
+  code: string;
+  verifier: string;
+  redirectUri: string;
+}): URLSearchParams {
+  return new URLSearchParams({
+    grant_type: 'authorization_code',
+    client_id: params.clientId,
+    code: params.code,
+    code_verifier: params.verifier,
+    redirect_uri: params.redirectUri,
+  });
+}
+
+function callbackPage(title: string, body: string): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
+       <style>body{font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#0f172a;color:#e2e8f0}
+       .card{max-width:420px;padding:32px;border:1px solid #334155;border-radius:16px;text-align:center}h1{font-size:18px;margin:0 0 8px}p{color:#94a3b8;font-size:14px}</style>
+       </head><body><div class="card"><h1>${title}</h1><p>${body}</p></div></body></html>`;
+}
+
+export interface CallbackServer {
+  port: number;
+  redirectUri: string;
+  /** Resolves with the authorization code after a valid callback. */
+  code: Promise<string>;
+  close: () => void;
+}
+
+/**
+ * Start the loopback callback server on a fixed port.
+ * Binds to 127.0.0.1 only. An occupied port is an error, not a reason to move.
+ */
+export function startCallbackServer(options: { port: number; state: string }): Promise<CallbackServer> {
+  const { port, state } = options;
+  const redirectUri = callbackRedirectUri(port);
+
+  let resolveCode!: (code: string) => void;
+  let rejectCode!: (error: Error) => void;
+  const code = new Promise<string>((resolve, reject) => {
+    resolveCode = resolve;
+    rejectCode = reject;
+  });
+  // A rejected promise is read by loginWithBrowser. Avoid an unhandled
+  // rejection if the caller only observes a later failure.
+  code.catch(() => {});
+
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', `http://${CALLBACK_HOST}`);
+    if (url.pathname !== CALLBACK_PATH) {
+      res.writeHead(404).end('Not found');
+      return;
+    }
+
+    const error = url.searchParams.get('error');
+    const returnedCode = url.searchParams.get('code');
+    const returnedState = url.searchParams.get('state');
+
+    // Respond before resolving, so the browser never hangs.
+    if (error) {
+      res.writeHead(400, { 'Content-Type': 'text/html' }).end(callbackPage('Authorization failed', error));
+      rejectCode(new CliError(`Authorization failed: ${error}`, 3));
+      return;
+    }
+
+    if (!returnedCode || returnedState !== state) {
+      res
+        .writeHead(400, { 'Content-Type': 'text/html' })
+        .end(callbackPage('Invalid response', 'The request did not pass the state check.'));
+      rejectCode(new CliError('The callback did not pass the state check.', 3));
+      return;
+    }
+
+    res
+      .writeHead(200, { 'Content-Type': 'text/html' })
+      .end(callbackPage('Approved', 'You can close this tab and return to the terminal.'));
+    resolveCode(returnedCode);
+  });
+
+  return new Promise<CallbackServer>((resolve, reject) => {
+    const onError = (error: NodeJS.ErrnoException) => {
+      server.close();
+      if (error.code === 'EADDRINUSE') {
+        reject(
+          new CliError(
+            `Port ${port} is already in use, so the sign-in callback cannot start.`,
+            3,
+            `Free port ${port} and run the command again. To use another port, set ENVNOOK_OAUTH_PORT and register http://127.0.0.1:<port>/callback in Clerk first.`,
+          ),
+        );
+        return;
+      }
+      reject(new CliError(`Could not start the sign-in callback on ${redirectUri}.`, 3, error.message));
+    };
+
+    server.once('error', onError);
+    server.listen(port, CALLBACK_HOST, () => {
+      server.off('error', onError);
+      server.on('error', () => {});
+      resolve({
+        port,
+        redirectUri,
+        code,
+        close: () => {
+          server.close();
+        },
+      });
+    });
+  });
+}
+
 export async function discover(issuer: string): Promise<AuthServerMetadata> {
   const url = `${issuer.replace(/\/$/, '')}/.well-known/oauth-authorization-server`;
   let response: Response;
@@ -79,86 +239,44 @@ export async function discover(issuer: string): Promise<AuthServerMetadata> {
 export async function loginWithBrowser(
   issuer: string,
   clientId: string,
+  options: { port?: number; onAuthorizeUrl?: (url: string) => void } = {},
 ): Promise<{ tokens: TokenResponse; metadata: AuthServerMetadata }> {
   const metadata = await discover(issuer);
   const { verifier, challenge } = pkce();
   const state = base64url(randomBytes(24));
+  const port = options.port ?? callbackPort();
 
-  let resolveCode: (code: string) => void;
-  let rejectCode: (error: Error) => void;
-  const codePromise = new Promise<string>((resolve, reject) => {
-    resolveCode = resolve;
-    rejectCode = reject;
+  const server = await startCallbackServer({ port, state });
+  const authorizeUrl = buildAuthorizeUrl({
+    authorizationEndpoint: metadata.authorization_endpoint,
+    clientId,
+    redirectUri: server.redirectUri,
+    codeChallenge: challenge,
+    state,
   });
 
-  const server = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    if (url.pathname !== '/callback') {
-      res.writeHead(404).end('Not found');
-      return;
-    }
-
-    const error = url.searchParams.get('error');
-    const code = url.searchParams.get('code');
-    const returnedState = url.searchParams.get('state');
-
-    const page = (title: string, body: string) =>
-      `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
-       <style>body{font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#0f172a;color:#e2e8f0}
-       .card{max-width:420px;padding:32px;border:1px solid #334155;border-radius:16px;text-align:center}h1{font-size:18px;margin:0 0 8px}p{color:#94a3b8;font-size:14px}</style>
-       </head><body><div class="card"><h1>${title}</h1><p>${body}</p></div></body></html>`;
-
-    // Respond before resolving, so the browser never hangs.
-    if (error) {
-      res.writeHead(400, { 'Content-Type': 'text/html' }).end(page('Authorization failed', error));
-      rejectCode(new CliError(`Authorization failed: ${error}`, 3));
-      return;
-    }
-
-    if (!code || returnedState !== state) {
-      res.writeHead(400, { 'Content-Type': 'text/html' }).end(page('Invalid response', 'The request did not pass the state check.'));
-      rejectCode(new CliError('The callback did not pass the state check.', 3));
-      return;
-    }
-
-    res.writeHead(200, { 'Content-Type': 'text/html' }).end(
-      page('Approved', 'You can close this tab and return to the terminal.'),
-    );
-    resolveCode(code);
-  });
-
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', resolve);
-  });
-
-  const port = (server.address() as AddressInfo).port;
-  const redirectUri = `http://127.0.0.1:${port}/callback`;
-
-  const authorize = new URL(metadata.authorization_endpoint);
-  authorize.searchParams.set('response_type', 'code');
-  authorize.searchParams.set('client_id', clientId);
-  authorize.searchParams.set('redirect_uri', redirectUri);
-  authorize.searchParams.set('scope', 'openid profile email offline_access');
-  authorize.searchParams.set('code_challenge', challenge);
-  authorize.searchParams.set('code_challenge_method', 'S256');
-  authorize.searchParams.set('state', state);
-
+  options.onAuthorizeUrl?.(authorizeUrl);
   info('Opening your browser. If it does not open, use this link:');
-  console.log(`  ${color.dim(authorize.toString())}\n`);
-  openBrowser(authorize.toString());
+  console.log(`  ${color.dim(authorizeUrl)}\n`);
+  console.log(`  ${color.dim(`Redirect URI: ${server.redirectUri}`)}\n`);
+  openBrowser(authorizeUrl);
 
-  const timeout = setTimeout(() => rejectCode(new CliError('Login timed out after 5 minutes.', 3)), 5 * 60 * 1000);
+  let timeout: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timeout = setTimeout(() => reject(new CliError('Login timed out after 5 minutes.', 3)), 5 * 60 * 1000);
+    timeout.unref();
+  });
 
   let code: string;
   try {
-    code = await codePromise;
+    code = await Promise.race([server.code, timedOut]);
   } finally {
     clearTimeout(timeout);
     server.close();
   }
 
-  const tokens = await exchangeCode(metadata.token_endpoint, clientId, code, verifier, redirectUri);
+  // The token request sends the same redirect_uri string as the authorize URL.
+  const tokens = await exchangeCode(metadata.token_endpoint, clientId, code, verifier, server.redirectUri);
   return { tokens, metadata };
 }
 
@@ -169,13 +287,7 @@ export async function exchangeCode(
   verifier: string,
   redirectUri: string,
 ): Promise<TokenResponse> {
-  const body = new URLSearchParams({
-    grant_type: 'authorization_code',
-    client_id: clientId,
-    code,
-    code_verifier: verifier,
-    redirect_uri: redirectUri,
-  });
+  const body = buildTokenRequest({ clientId, code, verifier, redirectUri });
 
   const response = await fetch(tokenEndpoint, {
     method: 'POST',
@@ -185,7 +297,10 @@ export async function exchangeCode(
 
   if (!response.ok) {
     const text = await response.text();
-    throw new CliError(`Token exchange failed (${response.status}).`, 3, text.slice(0, 200));
+    const hint = /redirect_uri/i.test(text)
+      ? `Register ${redirectUri} as a redirect URI for this Clerk OAuth client.`
+      : text.slice(0, 200);
+    throw new CliError(`Token exchange failed (${response.status}).`, 3, hint);
   }
   return (await response.json()) as TokenResponse;
 }

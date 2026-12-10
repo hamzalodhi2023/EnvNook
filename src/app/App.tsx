@@ -4,7 +4,7 @@ import { SupabaseProvider } from '../auth/SupabaseProvider';
 import { ProtectedRoute } from '../auth/ProtectedRoute';
 import { AppShell } from '../components/AppShell';
 import { LandingPage } from '../pages/LandingPage';
-import { SignInPage, SignUpPage } from '../pages/AuthPages';
+import { ForgotPasswordPage, SignInPage, SignUpPage, SsoCallbackPage } from '../pages/AuthPages';
 import { DashboardPage } from '../pages/DashboardPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
 import { ProjectDetailPage } from '../pages/ProjectDetailPage';
@@ -20,6 +20,8 @@ export function App({ config }: { config: AppConfig }) {
         <Route path="/" element={<LandingPage />} />
         <Route path="/sign-in/*" element={<SignInPage />} />
         <Route path="/sign-up/*" element={<SignUpPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/sso-callback" element={<SsoCallbackPage />} />
 
         <Route element={<ProtectedRoute />}>
           <Route element={<AppShell />}>

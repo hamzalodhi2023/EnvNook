@@ -280,8 +280,10 @@ These need written approval before Phase 2 starts.
 ## 13. CLI authentication (implemented)
 
 The CLI uses Clerk OAuth 2.0 Authorization Code with PKCE and a loopback
-callback (`127.0.0.1:{random port}/callback`), the pattern Clerk documents for
-CLI clients.
+callback on a fixed port (`http://127.0.0.1:53682/callback`), the pattern Clerk
+documents for CLI clients. The port comes from `ENVNOOK_OAUTH_PORT` when set. The
+redirect URI is the same string in the authorization request and the token
+exchange. An occupied port is an error; the CLI does not move to a random port.
 
 - The CLI is a public OAuth client. It holds a client id, never a client secret.
 - `state` is checked before the code is exchanged. The code expires after about

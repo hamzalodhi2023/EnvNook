@@ -33,6 +33,32 @@ present in this environment.
 React 19 + TypeScript + Vite, Tailwind CSS v4, React Icons, Clerk, Supabase
 PostgreSQL with row level security, Supabase Edge Functions, Node.js CLI.
 
+## Design system
+
+All colours come from CSS variables in `src/index.css`, exposed to Tailwind with
+`@theme inline`. Components use semantic names (`bg-surface`, `border-line`,
+`text-ink-muted`, `bg-brand`, `text-danger`) and never raw palette values. Light
+and dark values sit on `:root` and `.dark`, so a theme change repaints at once.
+
+## Branding and provider screens
+
+EnvNook uses its own sign-in, sign-up, verification, password-reset and account
+screens. They call the Clerk SDK, so no Clerk badge or logo appears on them.
+
+The app uses `@clerk/react` 6 (Clerk Core 3). Auth screens import the sign-in and
+sign-up hooks from `@clerk/react/legacy`, which keep the older flow API working
+on Core 3. A Clerk instance created today rejects the old `@clerk/clerk-react` 5
+SDK, so keep this package current when you update Clerk.
+
+Some screens are controlled by the provider and cannot be restyled:
+
+- Google and GitHub account consent pages.
+- The Clerk-hosted OAuth consent page, if the CLI OAuth flow is enabled.
+- Emails sent by Clerk's mailer (verification and password reset).
+
+Removing Clerk branding from Clerk's own prebuilt UI is a paid feature. EnvNook
+does not use those components, so no paid feature is bypassed.
+
 ## Local setup
 
 ```bash
@@ -101,8 +127,13 @@ export ENVNOOK_API_URL=https://<ref>.supabase.co/functions/v1/cli-api
 ```
 
 Create the OAuth application in Clerk: Dashboard → OAuth applications → Create,
-redirect URI `http://127.0.0.1/callback`, public client, require PKCE, scopes
-`openid profile email offline_access`.
+redirect URI `http://127.0.0.1:53682/callback`, public client, require PKCE,
+scopes `openid profile email offline_access`.
+
+The CLI callback listens on `127.0.0.1:53682` by default. That exact URI must be
+registered in Clerk. To use another port, set `ENVNOOK_OAUTH_PORT` and register
+`http://127.0.0.1:<port>/callback` in Clerk as well. The CLI stops with an error
+if the port is already in use; it never picks a different port.
 
 ## Scripts
 
