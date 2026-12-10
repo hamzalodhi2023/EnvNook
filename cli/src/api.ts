@@ -40,7 +40,8 @@ export class ApiClient {
       this.credentials = {
         ...this.credentials,
         access_token: tokens.access_token,
-        refresh_token: tokens.refresh_token,
+        // Keep the old token when the server does not rotate it.
+        refresh_token: tokens.refresh_token ?? this.credentials.refresh_token,
         expires_at: tokenExpiresAt(tokens),
       };
       saveCredentials(this.credentials);

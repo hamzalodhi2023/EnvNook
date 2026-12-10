@@ -9,6 +9,16 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Nothing yet.
 
+## [0.2.2] — 2026-12-10
+
+### Fixed
+
+- CLI login asked for `offline_access`, and Clerk rejected it with
+  `invalid_scope`. The CLI now asks for `openid profile email` only.
+- A refresh token is optional. If Clerk sends none, the CLI warns at sign-in and
+  asks for a new sign-in when the access token expires. It deletes the dead
+  credentials instead of reusing them. A failed refresh clears the session too.
+
 ## [0.2.1] — 2026-12-10
 
 ### Fixed

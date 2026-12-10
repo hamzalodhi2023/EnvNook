@@ -5,6 +5,7 @@ import {
   CALLBACK_HOST,
   CALLBACK_PATH,
   DEFAULT_CALLBACK_PORT,
+  OAUTH_SCOPES,
   buildAuthorizeUrl,
   buildTokenRequest,
   callbackPort,
@@ -12,6 +13,7 @@ import {
   exchangeCode,
   loginWithBrowser,
   startCallbackServer,
+  tokenExpiresAt,
 } from '../cli/src/oauth';
 
 /** Reserve a free port for a test, then release it for the server under test. */
@@ -82,6 +84,24 @@ describe('authorize and token requests', () => {
     expect(url.searchParams.get('state')).toBe('state-value');
   });
 
+  it('requests exactly openid profile email and no offline_access', () => {
+    expect(OAUTH_SCOPES).toBe('openid profile email');
+
+    const url = new URL(
+      buildAuthorizeUrl({
+        authorizationEndpoint: 'https://example.clerk.accounts.dev/oauth/authorize',
+        clientId: 'client_123',
+        redirectUri,
+        codeChallenge: 'challenge-value',
+        state: 'state-value',
+      }),
+    );
+
+    expect(url.searchParams.get('scope')).toBe('openid profile email');
+    expect(url.searchParams.get('scope')).not.toContain('offline_access');
+    expect(url.toString()).not.toContain('offline_access');
+  });
+
   it('sends the same redirect URI in the token request', () => {
     const body = buildTokenRequest({
       clientId: 'client_123',
@@ -96,6 +116,26 @@ describe('authorize and token requests', () => {
     expect(body.get('redirect_uri')).toBe(
       'http://127.0.0.1:53682/callback',
     );
+  });
+});
+
+describe('token expiry', () => {
+  const now = 1_700_000_000_000;
+
+  it('uses expires_in when present', () => {
+    expect(
+      tokenExpiresAt({ access_token: 'a.b.c', refresh_token: undefined, expires_in: 600, token_type: 'Bearer' }, now),
+    ).toBe(now + 600_000);
+  });
+
+  it('falls back to the JWT exp claim when expires_in is missing', () => {
+    const exp = Math.floor(now / 1000) + 900;
+    const payload = Buffer.from(JSON.stringify({ exp })).toString('base64url');
+    expect(tokenExpiresAt({ access_token: `header.${payload}.sig`, token_type: 'Bearer' }, now)).toBe(exp * 1000);
+  });
+
+  it('falls back to one hour for an opaque token', () => {
+    expect(tokenExpiresAt({ access_token: 'opaque', token_type: 'Bearer' }, now)).toBe(now + 3_600_000);
   });
 });
 
@@ -228,6 +268,35 @@ describe('login flow', () => {
     expect(calls[0].body?.get('code')).toBe('code-value');
     expect(calls[0].body?.get('client_id')).toBe('client_123');
     expect(calls[0].body?.get('code_verifier')).toBeTruthy();
+  });
+
+  it('accepts a token response without a refresh token', async () => {
+    const fakeClerk = createServer((req, res) => {
+      if (req.url === '/oauth/token') {
+        req.resume();
+        req.on('end', () =>
+          res.writeHead(200, { 'Content-Type': 'application/json' }).end(
+            JSON.stringify({
+              access_token: 'access-value',
+              expires_in: 3600,
+              token_type: 'Bearer',
+              scope: 'openid profile email',
+            }),
+          ),
+        );
+        return;
+      }
+      res.writeHead(404).end('not found');
+    });
+
+    await new Promise<void>((resolve) => fakeClerk.listen(0, CALLBACK_HOST, resolve));
+    const base = `http://127.0.0.1:${(fakeClerk.address() as AddressInfo).port}`;
+    openServers.push(() => fakeClerk.close());
+
+    const tokens = await exchangeCode(`${base}/oauth/token`, 'client_123', 'code', 'verifier', callbackRedirectUri(53682));
+    expect(tokens.access_token).toBe('access-value');
+    expect(tokens.refresh_token).toBeUndefined();
+    expect(tokens.scope).toBe('openid profile email');
   });
 
   it('explains a redirect_uri error from the token endpoint', async () => {
