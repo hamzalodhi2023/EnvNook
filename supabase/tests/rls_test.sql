@@ -37,6 +37,52 @@ begin
 end;
 $$;
 
+-- The helper must be executable by the signed-in role. Without the grant in
+-- 20261210000400_rls_fixes.sql every policy below fails with a permission
+-- error.
+do $$
+begin
+  perform public.current_user_id();
+end;
+$$;
+
+-- A soft-deleted project hides its environments.
+do $$
+declare
+  pid uuid;
+  eid uuid;
+  visible integer;
+begin
+  insert into public.projects (user_id, name) values ('user_alice', 'Delete me') returning id into pid;
+  insert into public.environments (user_id, project_id, name)
+    values ('user_alice', pid, 'temp') returning id into eid;
+
+  update public.projects set deleted_at = now() where id = pid;
+
+  select count(*) into visible from public.environments where id = eid;
+  if visible <> 0 then
+    raise exception 'FAIL: an environment of a deleted project is still visible';
+  end if;
+end;
+$$;
+
+-- An environment cannot be created under a project the caller does not own.
+do $$
+declare
+  bob_project uuid;
+begin
+  insert into public.projects (user_id, name) values ('user_alice', 'Private') returning id into bob_project;
+  begin
+    insert into public.environments (user_id, project_id, name)
+      values ('user_bob', bob_project, 'stolen');
+    raise exception 'FAIL: created an environment under another owner';
+  exception
+    when insufficient_privilege then null; -- expected: RLS rejected it
+    when foreign_key_violation then null;  -- expected: ownership key rejected it
+  end;
+end;
+$$;
+
 -- Bob sees nothing.
 select set_config('request.jwt.claims', '{"sub":"user_bob","role":"authenticated"}', true);
 

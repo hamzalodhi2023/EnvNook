@@ -92,15 +92,23 @@ secret and no Supabase Auth user row. See `docs/SUPABASE_SETUP.md`.
 
 ## Database
 
-Migrations live in `supabase/migrations`. They are not applied anywhere yet.
+Migrations live in `supabase/migrations`. EnvNook uses Supabase Cloud only. No
+Docker and no local Supabase.
 
-```bash
-supabase start
-supabase db reset          # local only
-supabase migration list
-```
+Apply the five files by hand in **Dashboard → SQL Editor**, in file-name order:
 
-Read `docs/SUPABASE_SETUP.md` before you apply anything to a remote project.
+1. `20261210000100_initial_schema.sql`
+2. `20261210000200_rls_and_functions.sql`
+3. `20261210000300_integrity.sql`
+4. `20261210000400_rls_fixes.sql`
+5. `20261210000500_audit_and_assertions.sql`
+
+Paste one file at a time and wait for "Success". Read
+`docs/SUPABASE_SETUP.md` for the verification queries. Never run a destructive
+statement against the cloud project.
+
+Do not run `supabase db push` or `supabase db reset` against Cloud. `db reset`
+drops data, and `db push` would skip the review step this project asks for.
 
 ## CLI
 

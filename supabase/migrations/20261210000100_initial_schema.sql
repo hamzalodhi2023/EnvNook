@@ -2,6 +2,8 @@
 -- Identity comes from Clerk. User ids are Clerk `sub` values (text), not UUIDs.
 -- No plaintext secret value is stored in any column.
 
+begin;
+
 create extension if not exists pgcrypto;
 
 -- ---------------------------------------------------------------- helpers --
@@ -191,3 +193,5 @@ create trigger environments_updated_at before update on public.environments
   for each row execute function public.set_updated_at();
 create trigger encrypted_variables_updated_at before update on public.encrypted_variables
   for each row execute function public.set_updated_at();
+
+commit;

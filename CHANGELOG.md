@@ -9,6 +9,24 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Nothing yet.
 
+## [0.3.1] — 2026-12-10
+
+### Added
+
+- Database migrations 3–5 for Supabase Cloud: owner foreign keys and composite
+  ownership keys, value size checks, a profile row for every owner, the missing
+  `current_user_id()` execute grant, soft-delete isolation for environments,
+  variables and versions, CLI audit coverage, and schema assertions.
+- `docs/SUPABASE_SETUP.md` is now a Supabase Cloud SQL Editor runbook, with no
+  Docker step.
+
+### Changed
+
+- Migrations 1 and 2 run in one transaction each.
+- `DATABASE_DESIGN.md` and `ARCHITECTURE.md` now describe the real schema
+  (`profiles`, `projects`, `environments`, encrypted variables, versions),
+  not the earlier workspace/vault draft.
+
 ## [0.2.2] — 2026-12-10
 
 ### Fixed

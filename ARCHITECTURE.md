@@ -64,11 +64,9 @@ src/
     keys.ts       key creation, wrapping, unwrapping, rotation
     encoding.ts   base64url, constant-time compare, zeroing helpers
   data/           Supabase client, typed queries, RLS-safe mutations
-  features/
-    vaults/       vault list and create
-    secrets/      secret table, editor, reveal, history
-    recovery/     recovery key setup and restore
-    settings/     passphrase change, key rotation, devices
+  pages/           one file per route
+    ProjectsPage, ProjectDetailPage, SecurityPage, CliPage, AccountPage
+  data/api.ts      typed Postgres queries used by the pages
   components/     shared UI, no crypto imports
   lib/            formatting, clipboard, timeouts
 ```
@@ -92,21 +90,25 @@ strings and callbacks. This keeps the audit surface small.
    from the recovery key, and sends that wrapped copy too.
 8. VK stays in memory until lock or reload.
 
-### 4.2 Read a secret
+### 4.2 Read values
 
-1. The app loads secret rows. Each row holds ciphertext, IV and AAD version.
-2. The user clicks reveal. The app decrypts with the secret's data key, which is
-   unwrapped from VK in memory.
-3. AAD binds the ciphertext to `user_id`, `secret_id` and `version_number`. A
-   row moved to another account fails to decrypt.
-4. Plaintext lives in component state only. Lock or unmount clears it.
+1. The dashboard lists project and environment metadata and variable names. It
+   never holds a plaintext value.
+2. The CLI calls `envnook pull`. The Edge Function verifies the Clerk token and
+   returns the wrapped vault key, the wrapped environment key and ciphertext.
+3. The CLI unwraps the vault key with the passphrase, then the environment key,
+   then decrypts each value. Plaintext stays in the CLI process.
+4. AAD binds ciphertext to `user_id`, `environment_id`, the variable name and
+   the value version. A row moved to another account fails to decrypt.
 
-### 4.3 Write a secret
+### 4.3 Write values
 
-1. Validate the name and environment.
-2. Encrypt the value with a fresh 96-bit IV.
-3. Insert a new `secret_versions` row and update `secrets.current_version` in
-   one Postgres function call, so the two cannot diverge.
+1. The CLI takes values from the local `.env` file and encrypts each one with a
+   fresh 96-bit IV.
+2. It posts ciphertext only to `cli-api`, which calls
+   `save_environment_snapshot(...)`.
+3. That function replaces the variable set and inserts a new
+   `environment_versions` row in one transaction, so the two cannot diverge.
 
 ## 5. State model (client)
 
@@ -126,10 +128,12 @@ IndexedDB or a cookie. That is a hard rule.
 There is no custom API server in Phase 1. The "API" is PostgREST with RLS plus a
 small set of Postgres functions:
 
-- `bootstrap_account()` — creates the personal workspace and membership once.
-- `create_secret(...)` — inserts a version and updates the pointer atomically.
-- `soft_delete_secret(id)` — marks deleted, keeps versions.
-- `rotate_own_wrap(...)` — replaces the caller's wrapped vault key.
+- `bootstrap_profile(display_name)` — creates the caller's profile row once.
+- `save_environment_snapshot(...)` — service role only; writes the wrapped key,
+  the variable set and a new version in one transaction. Called by `cli-api`.
+- `ensure_profile_row()` — trigger that creates the owner profile before a
+  project, environment, variable or version row is written.
+- `write_audit_log()` — trigger that appends to `audit_logs`.
 
 All functions are `security definer` with `set search_path = ''`, and each one
 checks `auth.jwt() ->> 'sub'`.

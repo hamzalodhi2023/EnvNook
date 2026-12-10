@@ -1,32 +1,58 @@
-import { AuthenticateWithRedirectCallback, useAuth } from '@clerk/react';
-import { useSignIn, useSignUp } from '@clerk/react/legacy';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { HandleSSOCallback, useAuth, useSignIn, useSignUp } from '@clerk/react';
+import { useCallback, useState, type FormEvent, type ReactNode } from 'react';
 import { FiArrowLeft, FiCheck, FiEye, FiEyeOff } from 'react-icons/fi';
 import { FcGoogle } from 'react-icons/fc';
 import { FaGithub } from 'react-icons/fa6';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
+import {
+  isAlreadySignedInError,
+  resolveAuthDestination,
+  shouldRedirectToApp,
+} from '../lib/authRedirect';
 import { Brand } from '../components/Brand';
 import { Alert, Button, Field, Input } from '../components/ui';
 import { useTheme } from '../lib/theme';
 
 type OAuthStrategy = 'oauth_google' | 'oauth_github';
 
+interface ClerkLikeError {
+  message?: string;
+  longMessage?: string;
+  code?: string;
+  errors?: Array<{ message?: string; longMessage?: string; code?: string }>;
+}
+
+function firstClerkError(error: unknown): ClerkLikeError | null {
+  if (!error || typeof error !== 'object') return null;
+  const candidate = error as ClerkLikeError;
+  if (Array.isArray(candidate.errors) && candidate.errors.length > 0) return candidate.errors[0];
+  return candidate;
+}
+
 function clerkMessage(error: unknown): string {
-  if (error && typeof error === 'object' && 'errors' in error) {
-    const errors = (error as { errors?: Array<{ message?: string; longMessage?: string; code?: string }> }).errors;
-    if (errors && errors.length > 0) {
-      return errors[0].longMessage ?? errors[0].message ?? 'That did not work. Try again.';
-    }
-  }
+  const first = firstClerkError(error);
+  if (first) return first.longMessage ?? first.message ?? 'That did not work. Try again.';
   return error instanceof Error ? error.message : 'That did not work. Try again.';
 }
 
 function clerkCode(error: unknown): string | null {
-  if (error && typeof error === 'object' && 'errors' in error) {
-    const errors = (error as { errors?: Array<{ code?: string }> }).errors;
-    return errors?.[0]?.code ?? null;
-  }
-  return null;
+  return firstClerkError(error)?.code ?? null;
+}
+
+/** Shared post-auth navigation: clerk `decorateUrl` first, router after. */
+function useAfterAuth() {
+  const navigate = useNavigate();
+  return useCallback(
+    (decorateUrl: (url: string) => string, destination = '/app') => {
+      const next = resolveAuthDestination(decorateUrl, destination);
+      if (next.external) {
+        window.location.assign(next.url);
+        return;
+      }
+      navigate(next.url, { replace: true });
+    },
+    [navigate],
+  );
 }
 
 /* ----------------------------------------------------------------- shell -- */
@@ -200,44 +226,44 @@ function Divider() {
 
 export function SignInPage() {
   const { isLoaded, isSignedIn } = useAuth();
-  const { signIn, setActive } = useSignIn();
+  const { signIn, fetchStatus } = useSignIn();
   const { signUp } = useSignUp();
+  const navigate = useNavigate();
+  const afterAuth = useAfterAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [oauthBusy, setOauthBusy] = useState<OAuthStrategy | null>(null);
 
-  if (isLoaded && isSignedIn) return <Navigate to="/app" replace />;
+  // A signed-in user never stays on this page.
+  if (shouldRedirectToApp(isLoaded, isSignedIn)) return <Navigate to="/app" replace />;
 
   const startOAuth = async (strategy: OAuthStrategy) => {
-    if (!signIn || !signUp) return;
+    if (!signIn) return;
     setError(null);
     setOauthBusy(strategy);
+    const params = {
+      strategy,
+      redirectCallbackUrl: '/sso-callback',
+      redirectUrl: '/app',
+    };
     try {
-      await signIn.authenticateWithRedirect({
-        strategy,
-        redirectUrl: '/sso-callback',
-        redirectUrlComplete: '/app',
-      });
-    } catch (cause) {
-      const code = clerkCode(cause);
-      if (code === 'external_account_not_found' || code === 'identifier_not_found') {
-        try {
-          await signUp.authenticateWithRedirect({
-            strategy,
-            redirectUrl: '/sso-callback',
-            redirectUrlComplete: '/app',
-          });
-          return;
-        } catch (transferCause) {
-          setError(clerkMessage(transferCause));
-        }
+      const attempt = await signIn.sso(params);
+      if (!attempt.error) return;
+
+      const code = clerkCode(attempt.error);
+      if (code === 'external_account_not_found' || code === 'identifier_not_found' || code === 'form_identifier_not_found') {
+        const created = await signUp?.sso(params);
+        if (created && !created.error) return;
+        setError(clerkMessage(created?.error ?? attempt.error));
       } else {
-        setError(clerkMessage(cause));
+        setError(clerkMessage(attempt.error));
       }
-      setOauthBusy(null);
+    } catch (cause) {
+      setError(clerkMessage(cause));
     }
+    setOauthBusy(null);
   };
 
   const submit = async (event: FormEvent) => {
@@ -246,22 +272,43 @@ export function SignInPage() {
     setError(null);
     setWorking(true);
     try {
-      const attempt = await signIn.create({ identifier: email.trim(), password });
-      if (attempt.status === 'complete') {
-        await setActive({ session: attempt.createdSessionId });
+      const attempt = await signIn.password({ emailAddress: email.trim(), password });
+
+      if (attempt.error) {
+        if (isAlreadySignedInError(clerkCode(attempt.error))) {
+          navigate('/app', { replace: true });
+          return;
+        }
+        setError(clerkMessage(attempt.error));
         return;
       }
-      if (attempt.status === 'needs_second_factor') {
+
+      if (signIn.status === 'complete') {
+        const done = await signIn.finalize({
+          navigate: ({ decorateUrl }) => afterAuth(decorateUrl),
+        });
+        if (done.error) setError(clerkMessage(done.error));
+        return;
+      }
+
+      if (signIn.status === 'needs_second_factor') {
         setError('This account needs a second factor. Two-factor authentication is not available on this plan.');
         return;
       }
-      setError('That sign-in is not finished. Check your email and try again.');
+
+      setError('That sign-in is not finished. Try again.');
     } catch (cause) {
+      if (isAlreadySignedInError(clerkCode(cause))) {
+        navigate('/app', { replace: true });
+        return;
+      }
       setError(clerkMessage(cause));
     } finally {
       setWorking(false);
     }
   };
+
+  const busy = working || fetchStatus === 'fetching';
 
   return (
     <AuthShell
@@ -276,7 +323,7 @@ export function SignInPage() {
         </span>
       }
     >
-      <OAuthButtons onSelect={startOAuth} disabled={!isLoaded || working || oauthBusy !== null} busy={oauthBusy} />
+      <OAuthButtons onSelect={startOAuth} disabled={!isLoaded || busy || oauthBusy !== null} busy={oauthBusy} />
       <Divider />
 
       <form onSubmit={submit} className="space-y-4" noValidate>
@@ -314,7 +361,7 @@ export function SignInPage() {
           />
         </div>
 
-        <Button type="submit" className="w-full" loading={working} disabled={!email || !password}>
+        <Button type="submit" className="w-full" loading={busy} disabled={!email || !password || busy}>
           Sign in
         </Button>
       </form>

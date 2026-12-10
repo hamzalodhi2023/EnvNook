@@ -2,6 +2,8 @@
 -- Clerk tokens are asymmetric JWTs. `sub` is the Clerk user id (text).
 -- auth.uid() is NOT used: it casts sub to uuid and fails for `user_...` ids.
 
+begin;
+
 -- ---------------------------------------------------------- identity -------
 
 create or replace function public.current_user_id()
@@ -334,3 +336,5 @@ revoke all on function public.save_environment_snapshot(
 grant execute on function public.save_environment_snapshot(
   text, uuid, text, text, text, text, smallint, jsonb, text
 ) to service_role;
+
+commit;
