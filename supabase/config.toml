@@ -1,0 +1,44 @@
+# Supabase CLI configuration for local development.
+# Never commit secrets. `supabase start` uses this file.
+
+project_id = "envnook"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 15
+
+[db.pooler]
+enabled = false
+
+[studio]
+enabled = true
+port = 54323
+
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:5173"
+additional_redirect_urls = ["http://127.0.0.1:5173"]
+jwt_expiry = 3600
+
+# Clerk is the identity provider. Add the Clerk domain from the dashboard.
+# Local development can keep this disabled and run RLS tests with hand-made
+# JWTs signed by the local JWT secret.
+[auth.third_party.clerk]
+enabled = false
+domain = "your-instance.clerk.accounts.dev"
+
+[edge_runtime]
+enabled = true
+policy = "oneshot"
+
+[functions.cli-api]
+verify_jwt = false
+# The function verifies the Clerk OAuth token itself with Clerk's JWKS.

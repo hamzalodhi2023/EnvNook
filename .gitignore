@@ -1,0 +1,15 @@
+node_modules
+dist
+dist-ssr
+coverage
+*.local
+.env
+.env.*
+!.env.example
+!.env.test
+.envnook/
+.DS_Store
+supabase/.branches
+supabase/.temp
+.freebuff/
+node_modules/.tmp
