@@ -1,5 +1,5 @@
 import { HandleSSOCallback, useAuth, useSignIn, useSignUp } from '@clerk/react';
-import { useCallback, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { FiArrowLeft, FiCheck, FiEye, FiEyeOff } from 'react-icons/fi';
 import { FcGoogle } from 'react-icons/fc';
 import { FaGithub } from 'react-icons/fa6';
@@ -373,8 +373,10 @@ export function SignInPage() {
 
 export function SignUpPage() {
   const { isLoaded, isSignedIn } = useAuth();
-  const { signUp, setActive } = useSignUp();
+  const { signUp, fetchStatus } = useSignUp();
   const { signIn } = useSignIn();
+  const navigate = useNavigate();
+  const afterAuth = useAfterAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -384,38 +386,37 @@ export function SignUpPage() {
   const [working, setWorking] = useState(false);
   const [oauthBusy, setOauthBusy] = useState<OAuthStrategy | null>(null);
 
-  if (isLoaded && isSignedIn) return <Navigate to="/app" replace />;
+  if (shouldRedirectToApp(isLoaded, isSignedIn)) return <Navigate to="/app" replace />;
 
   const startOAuth = async (strategy: OAuthStrategy) => {
-    if (!signUp || !signIn) return;
+    if (!signUp) return;
     setError(null);
     setOauthBusy(strategy);
-    setWorking(true);
+    const params = {
+      strategy,
+      redirectCallbackUrl: '/sso-callback',
+      redirectUrl: '/app',
+    };
     try {
-      await signUp.authenticateWithRedirect({
-        strategy,
-        redirectUrl: '/sso-callback',
-        redirectUrlComplete: '/app',
-      });
-    } catch (cause) {
-      const code2 = clerkCode(cause);
+      const attempt = await signUp.sso(params);
+      if (!attempt.error) return;
+
+      const code2 = clerkCode(attempt.error);
       if (code2 === 'external_account_exists' || code2 === 'form_identifier_exists') {
-        try {
-          await signIn.authenticateWithRedirect({
-            strategy,
-            redirectUrl: '/sso-callback',
-            redirectUrlComplete: '/app',
-          });
-          return;
-        } catch (signInCause) {
-          setError(clerkMessage(signInCause));
-        }
+        const existing = await signIn?.sso(params);
+        if (existing && !existing.error) return;
+        setError(clerkMessage(existing?.error ?? attempt.error));
+      } else if (isAlreadySignedInError(code2)) {
+        navigate('/app', { replace: true });
+        return;
       } else {
-        setError(clerkMessage(cause));
+        setError(clerkMessage(attempt.error));
       }
-      setWorking(false);
-      setOauthBusy(null);
+    } catch (cause) {
+      setError(clerkMessage(cause));
     }
+    setWorking(false);
+    setOauthBusy(null);
   };
 
   const submit = async (event: FormEvent) => {
@@ -434,12 +435,29 @@ export function SignUpPage() {
 
     setWorking(true);
     try {
-      const attempt = await signUp.create({ emailAddress: email.trim(), password });
-      if (attempt.status === 'complete') {
-        await setActive({ session: attempt.createdSessionId });
+      const attempt = await signUp.password({ emailAddress: email.trim(), password });
+      if (attempt.error) {
+        if (isAlreadySignedInError(clerkCode(attempt.error))) {
+          navigate('/app', { replace: true });
+          return;
+        }
+        setError(clerkMessage(attempt.error));
         return;
       }
-      await signUp.prepareEmailAddressVerification({ strategy: 'email_code' });
+
+      if (signUp.status === 'complete') {
+        const done = await signUp.finalize({
+          navigate: ({ decorateUrl }) => afterAuth(decorateUrl),
+        });
+        if (done.error) setError(clerkMessage(done.error));
+        return;
+      }
+
+      const sent = await signUp.verifications.sendEmailCode();
+      if (sent.error) {
+        setError(clerkMessage(sent.error));
+        return;
+      }
       setStage('verify');
     } catch (cause) {
       setError(clerkMessage(cause));
@@ -454,18 +472,29 @@ export function SignUpPage() {
     setError(null);
     setWorking(true);
     try {
-      const attempt = await signUp.attemptEmailAddressVerification({ code: code.trim() });
-      if (attempt.status === 'complete') {
-        await setActive({ session: attempt.createdSessionId });
+      const attempt = await signUp.verifications.verifyEmailCode({ code: code.trim() });
+      if (attempt.error) {
+        setError(clerkMessage(attempt.error));
         return;
       }
-      setError('That code did not work. Check the newest email and try again.');
+
+      if (signUp.status === 'complete') {
+        const done = await signUp.finalize({
+          navigate: ({ decorateUrl }) => afterAuth(decorateUrl),
+        });
+        if (done.error) setError(clerkMessage(done.error));
+        return;
+      }
+
+      setError('Your account needs one more step before it is ready. Sign in to continue.');
     } catch (cause) {
       setError(clerkMessage(cause));
     } finally {
       setWorking(false);
     }
   };
+
+  const busy = working || fetchStatus === 'fetching';
 
   if (stage === 'verify') {
     return (
@@ -500,7 +529,7 @@ export function SignUpPage() {
               onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
             />
           </Field>
-          <Button type="submit" className="w-full" loading={working} disabled={code.length !== 6}>
+          <Button type="submit" className="w-full" loading={busy} disabled={code.length !== 6 || busy}>
             Verify and continue
           </Button>
         </form>
@@ -521,7 +550,7 @@ export function SignUpPage() {
         </span>
       }
     >
-      <OAuthButtons onSelect={startOAuth} disabled={!isLoaded || working || oauthBusy !== null} busy={oauthBusy} />
+      <OAuthButtons onSelect={startOAuth} disabled={!isLoaded || busy || oauthBusy !== null} busy={oauthBusy} />
       <Divider />
 
       <form onSubmit={submit} className="space-y-4" noValidate>
@@ -566,8 +595,8 @@ export function SignUpPage() {
         <Button
           type="submit"
           className="w-full"
-          loading={working}
-          disabled={!email || !password || !confirm || password !== confirm}
+          loading={busy}
+          disabled={!email || !password || !confirm || password !== confirm || busy}
         >
           Create account
         </Button>
@@ -580,7 +609,8 @@ export function SignUpPage() {
 /* ------------------------------------------------------- forgot password -- */
 
 export function ForgotPasswordPage() {
-  const { signIn, setActive } = useSignIn();
+  const { signIn, fetchStatus } = useSignIn();
+  const afterAuth = useAfterAuth();
   const [stage, setStage] = useState<'email' | 'code' | 'password'>('email');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -597,16 +627,23 @@ export function ForgotPasswordPage() {
     setWorking(true);
     try {
       const attempt = await signIn.create({ identifier: email.trim() });
-      const factor = attempt.supportedFirstFactors?.find((item) => item.strategy === 'reset_password_email_code');
+      if (attempt.error) {
+        setError(clerkMessage(attempt.error));
+        return;
+      }
+
+      const factor = signIn.supportedFirstFactors?.find((item) => item.strategy === 'reset_password_email_code');
       if (!factor || !('emailAddressId' in factor) || !factor.emailAddressId) {
         setError('Password reset by email is not enabled for this account. Use a social sign-in instead.');
         return;
       }
       setEmailId(factor.emailAddressId);
-      await signIn.prepareFirstFactor({
-        strategy: 'reset_password_email_code',
-        emailAddressId: factor.emailAddressId,
-      });
+
+      const sent = await signIn.resetPasswordEmailCode.sendCode();
+      if (sent.error) {
+        setError(clerkMessage(sent.error));
+        return;
+      }
       setStage('code');
     } catch (cause) {
       setError(clerkMessage(cause));
@@ -621,11 +658,12 @@ export function ForgotPasswordPage() {
     setError(null);
     setWorking(true);
     try {
-      const attempt = await signIn.attemptFirstFactor({
-        strategy: 'reset_password_email_code',
-        code: code.trim(),
-      });
-      if (attempt.status === 'needs_new_password') {
+      const attempt = await signIn.resetPasswordEmailCode.verifyCode({ code: code.trim() });
+      if (attempt.error) {
+        setError(clerkMessage(attempt.error));
+        return;
+      }
+      if (signIn.status === 'needs_new_password') {
         setStage('password');
         return;
       }
@@ -647,9 +685,16 @@ export function ForgotPasswordPage() {
     setError(null);
     setWorking(true);
     try {
-      const attempt = await signIn.resetPassword({ password });
-      if (attempt.status === 'complete') {
-        await setActive({ session: attempt.createdSessionId });
+      const attempt = await signIn.resetPasswordEmailCode.submitPassword({ password });
+      if (attempt.error) {
+        setError(clerkMessage(attempt.error));
+        return;
+      }
+      if (signIn.status === 'complete') {
+        const done = await signIn.finalize({
+          navigate: ({ decorateUrl }) => afterAuth(decorateUrl),
+        });
+        if (done.error) setError(clerkMessage(done.error));
         return;
       }
       setError('The password was not changed. Start again.');
@@ -659,6 +704,8 @@ export function ForgotPasswordPage() {
       setWorking(false);
     }
   };
+
+  const busy = working || fetchStatus === 'fetching';
 
   return (
     <AuthShell
@@ -690,7 +737,7 @@ export function ForgotPasswordPage() {
               onChange={(event) => setEmail(event.target.value)}
             />
           </Field>
-          <Button type="submit" className="w-full" loading={working} disabled={!email}>
+          <Button type="submit" className="w-full" loading={busy} disabled={!email || busy}>
             Send code
           </Button>
         </form>
@@ -711,7 +758,7 @@ export function ForgotPasswordPage() {
               onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
             />
           </Field>
-          <Button type="submit" className="w-full" loading={working} disabled={code.length !== 6}>
+          <Button type="submit" className="w-full" loading={busy} disabled={code.length !== 6 || busy}>
             Continue
           </Button>
         </form>
@@ -739,8 +786,8 @@ export function ForgotPasswordPage() {
           <Button
             type="submit"
             className="w-full"
-            loading={working}
-            disabled={password.length < 8 || password !== confirm}
+            loading={busy}
+            disabled={password.length < 8 || password !== confirm || busy}
           >
             Save password
           </Button>
@@ -753,6 +800,30 @@ export function ForgotPasswordPage() {
 /* ------------------------------------------------------------ sso return -- */
 
 export function SsoCallbackPage() {
+  const { isLoaded, isSignedIn } = useAuth();
+  const { signIn } = useSignIn();
+  const { signUp } = useSignUp();
+  const navigate = useNavigate();
+  const afterAuth = useAfterAuth();
+
+  // A real provider return carries handshake parameters. Without them and
+  // without an attempt, the callback has nothing to finish: do not hang.
+  const hasHandshake = /[?&](code|state|__clerk|redirect_url|rotating_token_nonce)=/.test(window.location.search);
+  // Clerk opens a bare `needs_identifier` attempt on its own. Only a real
+  // in-progress callback should keep this page waiting.
+  const inProgress = ['needs_first_factor', 'needs_second_factor', 'needs_new_password', 'needs_client_trust', 'complete'];
+  const hasAttempt =
+    inProgress.includes(signIn?.status ?? '') || inProgress.includes(signUp?.status ?? '');
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (isSignedIn) {
+      navigate('/app', { replace: true });
+      return;
+    }
+    if (!hasAttempt && !hasHandshake) navigate('/sign-in', { replace: true });
+  }, [hasAttempt, hasHandshake, isLoaded, isSignedIn, navigate]);
+
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-canvas px-6">
       <Brand />
@@ -761,11 +832,11 @@ export function SsoCallbackPage() {
         Finishing sign-in…
       </div>
       <div className="w-full max-w-sm">
-        <AuthenticateWithRedirectCallback
-          signInFallbackRedirectUrl="/app"
-          signUpFallbackRedirectUrl="/app"
-          signInForceRedirectUrl="/app"
-          signUpForceRedirectUrl="/app"
+        {/* Core 3: the callback only finalizes the session, then we route. */}
+        <HandleSSOCallback
+          navigateToApp={({ decorateUrl }) => afterAuth(decorateUrl)}
+          navigateToSignIn={() => navigate('/sign-in', { replace: true })}
+          navigateToSignUp={() => navigate('/sign-up', { replace: true })}
         />
       </div>
     </div>

@@ -9,6 +9,19 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Nothing yet.
 
+## [0.3.2] — 2026-12-10
+
+### Fixed
+
+- Sign-in stayed on the form after a successful login and then showed
+  "You're already signed in." with HTTP 400 from Clerk. The pages used the Core 2
+  legacy hooks, whose session did not update the Core 3 auth state, so the app
+  kept treating the user as signed out.
+- Sign-in, sign-up, password reset and the SSO callback now use the Clerk Core 3
+  hooks: `signIn.password()`, `signIn.sso()`, `signIn.finalize()`,
+  `signUp.password()`, `signUp.verifications.*`, `signUp.finalize()` and
+  `HandleSSOCallback`. A completed sign-in always routes to `/app`.
+
 ## [0.3.1] — 2026-12-10
 
 ### Added
