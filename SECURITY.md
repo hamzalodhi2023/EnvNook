@@ -277,7 +277,42 @@ These need written approval before Phase 2 starts.
 9. **Audit events.** Decide what to log without recording secret names. An audit
    log is useful for B2B later but leaks activity now.
 
-## 13. Security review checklist
+## 13. CLI authentication (implemented)
+
+The CLI uses Clerk OAuth 2.0 Authorization Code with PKCE and a loopback
+callback (`127.0.0.1:{random port}/callback`), the pattern Clerk documents for
+CLI clients.
+
+- The CLI is a public OAuth client. It holds a client id, never a client secret.
+- `state` is checked before the code is exchanged. The code expires after about
+  10 minutes and is single use.
+- Access tokens last one day. Refresh tokens rotate on every refresh.
+- Tokens are stored in the OS keychain (macOS Keychain, Secret Service). If the
+  keychain is unavailable, the CLI writes `~/.config/envnook/credentials.json`
+  with mode `0600` and says so.
+- Tokens are never printed and never passed as command line arguments.
+- `envnook logout` calls Clerk's revocation endpoint, then deletes the local
+  token set. It reports when revocation could not be confirmed.
+- The vault passphrase is asked for on each push and pull, and is never stored.
+
+### 13.1 Why the CLI calls an Edge Function
+
+Supabase third-party auth verifies Clerk **session** tokens, which include
+`role: authenticated`. A CLI cannot hold a browser session, and Clerk OAuth
+access tokens do not carry that role claim. The CLI therefore calls
+`supabase/functions/cli-api`, which:
+
+1. verifies the OAuth token against Clerk's JWKS (issuer and audience checked),
+2. reads the `sub` claim,
+3. uses the service role with an explicit `user_id` filter on every query,
+4. calls `save_environment_snapshot()` for writes, which re-checks ownership.
+
+Risk: the service role bypasses RLS. The edge function is the only place that
+can do this, it never returns another user's rows, and ownership is enforced
+twice. This path needs a dedicated test pass against a real project before it is
+considered verified.
+
+## 14. Security review checklist
 
 Use this at every phase gate.
 
@@ -291,3 +326,4 @@ Use this at every phase gate.
 - [ ] `npm audit` clean or triaged.
 - [ ] CSP headers present in the deployed build.
 - [ ] Open decisions in section 12 still listed and current.
+- [ ] CLI path tested with a token for user A against user B's environment id.

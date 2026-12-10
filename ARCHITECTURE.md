@@ -168,7 +168,24 @@ reviewed. Phase 1 contains no encryption code.
 | Corrupt ciphertext | GCM tag mismatch | Mark the version unreadable, keep the row |
 | Lost wrapped key row | User cannot unlock | Recovery key path, then support can do nothing |
 
-## 10. What this architecture avoids
+## 10. Implemented data paths
+
+The zero-server shape changed in one place after the CLI was built.
+
+| Client | Path | Access control |
+| --- | --- | --- |
+| Browser | Clerk session token to PostgREST | RLS on every table |
+| CLI | Clerk OAuth token to `cli-api` Edge Function | Token check, then explicit `user_id` filter with the service role |
+
+Each user has a wrapped vault key in `profiles`. Environments hold a wrapped
+per-environment key. Both are ciphertext to the server.
+
+The CLI cannot use PostgREST directly. Supabase third-party auth expects Clerk
+session tokens with `role: authenticated`, which a CLI cannot obtain, and a custom
+JWT minter was rejected as unnecessary. The Edge Function verifies the Clerk
+token itself, so no token is minted anywhere.
+
+## 11. What this architecture avoids
 
 - No shared secret between Clerk and Supabase.
 - No plaintext secret in any request body.
